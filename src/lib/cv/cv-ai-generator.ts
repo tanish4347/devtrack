@@ -285,6 +285,14 @@ function validateProjectDescriptions(
 /*  Rule-based fallback generators                                     */
 /* ------------------------------------------------------------------ */
 
+function pluralize(
+  count: number,
+  singular: string,
+  plural = `${singular}s`
+): string {
+  return count === 1 ? singular : plural;
+}
+
 /** Generates simple template-based bullet points when AI is unavailable. */
 function fallbackBulletPoints(
   classification: ContributionClassification,
@@ -302,14 +310,14 @@ function fallbackBulletPoints(
 
     if (prs > 0) {
       bullets.push({
-        text: `Contributed ${prs} merged pull request${prs > 1 ? "s" : ""} to ${repo.name}${adds > 0 ? `, adding ${adds.toLocaleString()} lines` : ""}${langs ? ` in ${langs}` : ""}.`,
+        text: `Contributed ${prs} merged ${pluralize(prs, "pull request")} to ${repo.name}${adds > 0 ? `, adding ${adds.toLocaleString()} ${pluralize(adds, "line")}` : ""}${langs ? ` in ${langs}` : ""}.`,
         repository: repo.name,
         confidence: 90,
         technologies: repo.languages.slice(0, 3),
       });
     } else if (adds > 0) {
       bullets.push({
-        text: `Developed features for ${repo.name} using ${langs}, contributing ${adds.toLocaleString()} lines of code.`,
+        text: `Developed features for ${repo.name}${langs ? ` using ${langs}` : ""}, contributing ${adds.toLocaleString()} ${pluralize(adds, "line")} of code.`,
         repository: repo.name,
         confidence: 80,
         technologies: repo.languages.slice(0, 3),
@@ -321,10 +329,10 @@ function fallbackBulletPoints(
   if (contributionScores.totalPRsMerged > 0) {
     const avgSize =
       contributionScores.avgPRSize > 0
-        ? ` with an average size of ${contributionScores.avgPRSize.toLocaleString()} changed lines`
+        ? ` with an average size of ${contributionScores.avgPRSize.toLocaleString()} changed ${pluralize(contributionScores.avgPRSize, "line")}`
         : "";
     bullets.push({
-      text: `Merged ${contributionScores.totalPRsMerged} pull requests across ${contributionScores.totalReposContributed} repositories${avgSize}.`,
+      text: `Merged ${contributionScores.totalPRsMerged} ${pluralize(contributionScores.totalPRsMerged, "pull request")} across ${contributionScores.totalReposContributed} ${pluralize(contributionScores.totalReposContributed, "repository", "repositories")}${avgSize}.`,
       repository: repos[0]?.name ?? "various",
       confidence: 95,
       technologies: contributionScores.topLanguages.slice(0, 3),
@@ -341,24 +349,29 @@ function fallbackProjectDescriptions(
 ): ProjectDescription[] {
   return filterReposForRole(classification, role)
     .slice(0, 4)
-    .map((repo) => ({
-      name: repo.name,
-      nameWithOwner: repo.nameWithOwner,
-      url: repo.url,
-      description:
-        repo.description ??
-        `A ${repo.complexity}-complexity project using ${repo.languages.slice(0, 3).join(", ")}.`,
-      highlights: [
-        repo.prsMerged > 0 ? `${repo.prsMerged} pull requests merged` : null,
-        repo.totalAdditions > 0
-          ? `${repo.totalAdditions.toLocaleString()} lines added`
-          : null,
-        repo.topics.length > 0
-          ? `Topics: ${repo.topics.slice(0, 4).join(", ")}`
-          : null,
-      ].filter((h): h is string => h !== null),
-      technologies: repo.languages.slice(0, 5),
-    }));
+    .map((repo) => {
+      const langs = repo.languages.slice(0, 3).join(", ");
+      return {
+        name: repo.name,
+        nameWithOwner: repo.nameWithOwner,
+        url: repo.url,
+        description:
+          repo.description ??
+          `A ${repo.complexity}-complexity project${langs ? ` using ${langs}` : ""}.`,
+        highlights: [
+          repo.prsMerged > 0
+            ? `${repo.prsMerged} ${pluralize(repo.prsMerged, "pull request")} merged`
+            : null,
+          repo.totalAdditions > 0
+            ? `${repo.totalAdditions.toLocaleString()} ${pluralize(repo.totalAdditions, "line")} added`
+            : null,
+          repo.topics.length > 0
+            ? `Topics: ${repo.topics.slice(0, 4).join(", ")}`
+            : null,
+        ].filter((h): h is string => h !== null),
+        technologies: repo.languages.slice(0, 5),
+      };
+    });
 }
 
 /** Generates a simple professional summary from classification data. */
@@ -370,8 +383,8 @@ function fallbackProfessionalSummary(
   const topLangs = contributionScores.topLanguages.slice(0, 3).join(", ");
   return (
     `${role} with hands-on ${domainLabel(primaryDomain)} engineering experience. ` +
-    `Contributed ${contributionScores.totalCommits} commits and ${contributionScores.totalPRsMerged} merged pull requests ` +
-    `across ${contributionScores.totalReposContributed} repositories.` +
+    `Contributed ${contributionScores.totalCommits} ${pluralize(contributionScores.totalCommits, "commit")} and ${contributionScores.totalPRsMerged} merged ${pluralize(contributionScores.totalPRsMerged, "pull request")} ` +
+    `across ${contributionScores.totalReposContributed} ${pluralize(contributionScores.totalReposContributed, "repository", "repositories")}.` +
     (topLangs ? ` Proficient in ${topLangs}.` : "")
   );
 }

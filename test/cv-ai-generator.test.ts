@@ -321,6 +321,224 @@ describe("generateResumeContent", () => {
   });
 });
 
+describe("rule-based resume grammar", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.stubEnv("GROQ_API_KEY", "");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    { languages: [], clause: "" },
+    { languages: ["TypeScript"], clause: " using TypeScript" },
+    {
+      languages: ["TypeScript", "JavaScript", "Python", "Go"],
+      clause: " using TypeScript, JavaScript, Python",
+    },
+  ])(
+    "formats optional language clauses for $languages",
+    async ({ languages, clause }) => {
+      const input = structuredClone(classification);
+      Object.assign(input.repositoryAnalyses[0], {
+        languages,
+        description: null,
+        prsMerged: 0,
+      });
+      input.contributionScores.totalPRsMerged = 0;
+
+      const result = await generateResumeContent(input, role);
+
+      expect(result.bulletPoints[0].text).toBe(
+        `Developed features for demo${clause}, contributing 350 lines of code.`
+      );
+      expect(result.projectDescriptions[0].description).toBe(
+        `A medium-complexity project${clause}.`
+      );
+      expect(result.bulletPoints[0].technologies).toEqual(
+        languages.slice(0, 3)
+      );
+      expect(result.projectDescriptions[0].technologies).toEqual(
+        languages.slice(0, 5)
+      );
+      expect(mocks.groqChatCompletion).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    {
+      commits: 0,
+      prs: 0,
+      repos: 0,
+      commitNoun: "commits",
+      prNoun: "pull requests",
+      repoNoun: "repositories",
+    },
+    {
+      commits: 1,
+      prs: 1,
+      repos: 1,
+      commitNoun: "commit",
+      prNoun: "pull request",
+      repoNoun: "repository",
+    },
+    {
+      commits: 2,
+      prs: 2,
+      repos: 2,
+      commitNoun: "commits",
+      prNoun: "pull requests",
+      repoNoun: "repositories",
+    },
+    {
+      commits: 1,
+      prs: 2,
+      repos: 0,
+      commitNoun: "commit",
+      prNoun: "pull requests",
+      repoNoun: "repositories",
+    },
+  ])(
+    "inflects independent counts: $commits commits, $prs PRs, $repos repos",
+    async ({ commits, prs, repos, commitNoun, prNoun, repoNoun }) => {
+      const input = structuredClone(classification);
+      input.repositoryAnalyses[0].prsMerged = prs;
+      Object.assign(input.contributionScores, {
+        totalCommits: commits,
+        totalPRsMerged: prs,
+        totalReposContributed: repos,
+        avgPRSize: 0,
+      });
+
+      const result = await generateResumeContent(input, role);
+
+      expect(result.professionalSummary).toContain(
+        `Contributed ${commits} ${commitNoun} and ${prs} merged ${prNoun} across ${repos} ${repoNoun}.`
+      );
+      const overallBullets = result.bulletPoints.filter((bullet) =>
+        bullet.text.startsWith("Merged ")
+      );
+      const prHighlights = result.projectDescriptions[0].highlights.filter(
+        (highlight) => highlight.includes("pull request")
+      );
+      if (prs === 0) {
+        expect(overallBullets).toEqual([]);
+        expect(prHighlights).toEqual([]);
+      } else {
+        expect(overallBullets.map((bullet) => bullet.text)).toEqual([
+          `Merged ${prs} ${prNoun} across ${repos} ${repoNoun}.`,
+        ]);
+        expect(result.bulletPoints[0].text).toBe(
+          `Contributed ${prs} merged ${prNoun} to demo, adding 350 lines in TypeScript.`
+        );
+        expect(prHighlights).toEqual([`${prs} ${prNoun} merged`]);
+      }
+    }
+  );
+
+  it.each([0, 1, 2])(
+    "formats %i added and average changed lines",
+    async (lines) => {
+      const input = structuredClone(classification);
+      input.repositoryAnalyses[0].totalAdditions = lines;
+      input.contributionScores.avgPRSize = lines;
+      const noun = lines === 1 ? "line" : "lines";
+
+      const result = await generateResumeContent(input, role);
+
+      expect(result.bulletPoints[0].text).toBe(
+        `Contributed 3 merged pull requests to demo${lines > 0 ? `, adding ${lines} ${noun}` : ""} in TypeScript.`
+      );
+      expect(result.bulletPoints[1].text).toBe(
+        `Merged 3 pull requests across 1 repository${lines > 0 ? ` with an average size of ${lines} changed ${noun}` : ""}.`
+      );
+      expect(result.projectDescriptions[0].highlights).toContain(
+        "3 pull requests merged"
+      );
+      expect(
+        result.projectDescriptions[0].highlights.includes(
+          `${lines} ${noun} added`
+        )
+      ).toBe(lines > 0);
+
+      input.repositoryAnalyses[0].prsMerged = 0;
+      input.contributionScores.totalPRsMerged = 0;
+      const withoutPRs = await generateResumeContent(input, role);
+      expect(withoutPRs.bulletPoints.map((bullet) => bullet.text)).toEqual(
+        lines > 0
+          ? [
+              `Developed features for demo using TypeScript, contributing ${lines} ${noun} of code.`,
+            ]
+          : []
+      );
+    }
+  );
+
+  it.each(["missing key", "network error", "HTTP error", "unusable output"])(
+    "keeps grammar correct after %s",
+    async (failure) => {
+      const input = structuredClone(classification);
+      Object.assign(input.repositoryAnalyses[0], {
+        languages: [],
+        description: null,
+        prsMerged: 1,
+      });
+      Object.assign(input.contributionScores, {
+        totalCommits: 1,
+        totalPRsMerged: 1,
+        totalReposContributed: 1,
+        topLanguages: [],
+        avgPRSize: 0,
+      });
+      if (failure !== "missing key") vi.stubEnv("GROQ_API_KEY", "test-key");
+      if (failure === "network error")
+        mocks.groqChatCompletion.mockRejectedValue(new Error("offline"));
+      if (failure === "HTTP error")
+        mocks.groqChatCompletion.mockImplementation(
+          async () => new Response("unavailable", { status: 503 })
+        );
+      if (failure === "unusable output")
+        mocks.groqChatCompletion.mockImplementation(async () =>
+          modelReply("unusable")
+        );
+
+      const result = await generateResumeContent(input, role);
+
+      expect(result.source).toBe("fallback");
+      expect(result.bulletPoints.map((bullet) => bullet.text)).toEqual([
+        "Contributed 1 merged pull request to demo, adding 350 lines.",
+        "Merged 1 pull request across 1 repository.",
+      ]);
+      expect(result.projectDescriptions[0].description).toBe(
+        "A medium-complexity project."
+      );
+      expect(result.projectDescriptions[0].highlights).toContain(
+        "1 pull request merged"
+      );
+      expect(result.professionalSummary).toBe(
+        "Full Stack Developer with hands-on full-stack engineering experience. Contributed 1 commit and 1 merged pull request across 1 repository."
+      );
+      expect(mocks.groqChatCompletion).toHaveBeenCalledTimes(
+        failure === "missing key" ? 0 : 4
+      );
+    }
+  );
+
+  it("preserves supplied repository descriptions in fallback", async () => {
+    const input = structuredClone(classification);
+    input.repositoryAnalyses[0].languages = [];
+
+    const result = await generateResumeContent(input, role);
+
+    expect(result.projectDescriptions[0].description).toBe("A sample project");
+  });
+});
+
 describe("generateResumeContent with repeated model output", () => {
   const repoNames = ["api", "web", "cli", "docs", "infra"];
 
